@@ -1,0 +1,12 @@
+[project]
+name = "ComfyUI-BlipNodes"
+description = "Unified ComfyUI custom node pack for Krea 2 FastPath v2.1, Spectrum v2.1 (MOSS/Krea), MiniMax-H3 FastPath v2.0 + FFN Chunking, and MOSS Advanced Prompt."
+version = "1.0.0"
+license = { text = "MIT" }
+
+[project.urls]
+Repository = "https://github.com/BlipOnNobodysRadar/ComfyUI-BlipNodes"
+
+[tool.comfy]
+PublisherId = "bliponnobodysradar"
+DisplayName = "ComfyUI-BlipNodes"

@@ -1,0 +1,201 @@
+diff --git a/comfy/ldm/krea2/model.py b/comfy/ldm/krea2/model.py
+index a904e05e..365058a9 100644
+--- a/comfy/ldm/krea2/model.py
++++ b/comfy/ldm/krea2/model.py
+@@ -12,7 +12,9 @@ import torch.nn as nn
+ import torch.nn.functional as F
+ from einops import rearrange
+ 
++import comfy.conds
+ import comfy.model_management
++import comfy.ops
+ import comfy.patcher_extension
+ import comfy.ldm.common_dit
+ import comfy.utils
+@@ -91,13 +93,32 @@ class Attention(nn.Module):
+ 
+         if freqs is not None:
+             q, k = apply_rope(q, k, freqs)
+-        if self.kvheads != self.heads:
+-            rep = self.heads // self.kvheads
+-            k = k.repeat_interleave(rep, dim=1)
+-            v = v.repeat_interleave(rep, dim=1)
++        gqa = q.shape[1] != k.shape[1]
++        override = transformer_options.get("optimized_attention_override")
++        custom = ((override is not None and not getattr(override, "static_dense_backend", False))
++                  or self.comfy_attention.function is not None
++                  or getattr(optimized_attention_masked, "__module__", None) != "comfy.ldm.modules.attention")
++        # Kitchen consumes its containers to release full-precision tensors early.
++        # Retain the originals for a retry only for an unverified implementation.
++        retry = (q, k, v) if gqa and custom else None
+         q, k, v = AttentionTensorContainer(q), AttentionTensorContainer(k), AttentionTensorContainer(v)
+-        out = optimized_attention_masked(q, k, v, self.heads, mask=mask, skip_reshape=True,
+-                                         preferred_attention=self.comfy_attention, transformer_options=transformer_options)
++        options = dict(mask=mask, skip_reshape=True, preferred_attention=self.comfy_attention,
++                       transformer_options=transformer_options)
++        if gqa:
++            options["enable_gqa"] = True
++        try:
++            out = optimized_attention_masked(q, k, v, self.heads, **options)
++        except (TypeError, NotImplementedError, RuntimeError) as exc:
++            message = str(exc).lower()
++            gqa_refused = ("gqa" in message and (isinstance(exc, NotImplementedError) or
++                           any(reason in message for reason in ("unexpected keyword", "not supported", "unsupported"))))
++            if retry is None or not gqa_refused:
++                raise
++            q, k, v = retry
++            k, v = comfy.ops.repeat_kv_for_gqa(k, v, q.shape[1], 1)
++            options.pop("enable_gqa")
++            out = optimized_attention_masked(AttentionTensorContainer(q), AttentionTensorContainer(k),
++                                             AttentionTensorContainer(v), self.heads, **options)
+ 
+         if "block_index" in transformer_options and "attn1_output_patch" in transformer_patches:
+             for p in transformer_patches["attn1_output_patch"]:
+@@ -231,6 +252,31 @@ class LastLayer(nn.Module):
+         return self.linear(x)
+ 
+ 
++class TextFusionCondition(comfy.conds.CONDConstant):
++    """One slot per native conditioning, created afresh by process_conds each sample."""
++    def can_concat(self, other):
++        return isinstance(other, TextFusionCondition)
++
++    def concat(self, others):
++        return tuple(item.cond for item in (self, *others))
++
++
++class TextFusionSlot:
++    def __init__(self, patcher):
++        self.patcher = patcher
++        self.key = self.value = self.raw = None
++
++    def resolve(self, model, context, override, fuse):
++        key = (model, self.patcher.patches_uuid, context.shape, context.device, context.dtype, override)
++        # CFG concatenation and device casts can produce new tensors each step.
++        # A stable branch ID alone cannot detect same-shape conditioning edits.
++        if self.key != key or not torch.equal(context, self.raw):
++            value = fuse(context)
++            raw = context.detach().clone()
++            self.key, self.raw, self.value = key, raw, value
++        return self.value
++
++
+ class SingleStreamDiT(nn.Module):
+     def __init__(self, features=6144, tdim=256, txtdim=2560, heads=48, kvheads=12, multiplier=4,
+                  layers=28, patch=2, channels=16, bias=False, theta=1e3, txtlayers=12,
+@@ -303,9 +349,6 @@ class SingleStreamDiT(nn.Module):
+         bs, _, h_orig, w_orig = x.shape
+         patch = self.patch
+ 
+-        # context arrives as (B, seq, txtlayers*txtdim); reshape to (B, txtlayers, seq, txtdim).
+-        context = self._unpack_context(context)
+-
+         img, imgpos, h_, w_ = self.process_img(x)
+         img_tokens = img.shape[1]
+         timestep_zero_index = None
+@@ -338,8 +381,7 @@ class SingleStreamDiT(nn.Module):
+             t0 = self.tmlp(timestep_embedding(torch.zeros_like(timesteps), self.tdim).unsqueeze(1).to(img.dtype))
+             tvec = torch.cat((tvec, self.tproj(t0)), dim=0)
+ 
+-        context = self.txtfusion(context, mask=None, transformer_options=transformer_options)
+-        context = self.txtmlp(context)
++        context = self._fuse_context(context, transformer_options, kwargs.get("krea_text_slots"))
+ 
+         txtlen = context.shape[1]
+         device = context.device
+@@ -381,6 +423,27 @@ class SingleStreamDiT(nn.Module):
+             out = out.reshape(b5, t5, self.channels, h_orig, w_orig).movedim(1, 2)
+         return out
+ 
++    def _fuse_context(self, context, options, slots):
++        def fuse(raw):
++            return self.txtmlp(self.txtfusion(self._unpack_context(raw), mask=None,
++                                              transformer_options=options))
++
++        override = options.get("optimized_attention_override")
++        if (not slots or not torch.is_inference_mode_enabled() or "multigpu_thread_device" in options
++                or any(options.get(k) for k in ("patches", "patches_replace", "callbacks"))
++                or any(not getattr(fn, "preserves_krea_text", False)
++                       for keys in options.get("wrappers", {}).values()
++                       for entries in keys.values() for fn in entries)
++                or any(m._forward_hooks or m._forward_pre_hooks
++                       for root in (self.txtfusion, self.txtmlp) for m in root.modules())
++                or (override is not None and not getattr(override, "static_dense_backend", False))
++                or any(slot.patcher.current_hooks is not None for slot in slots)
++                or context.shape[0] % len(slots)):
++            return fuse(context)
++        rows = context.chunk(len(slots))
++        fused = [slot.resolve(self, row, override, fuse) for slot, row in zip(slots, rows)]
++        return fused[0] if len(fused) == 1 else torch.cat(fused)
++
+     def _unpack_context(self, context):
+         # context: (B, seq, txtlayers*txtdim) -> (B, seq, txtlayers, txtdim).
+         b, seq, fused = context.shape
+diff --git a/comfy/model_base.py b/comfy/model_base.py
+index 363c28ce..a184cc43 100644
+--- a/comfy/model_base.py
++++ b/comfy/model_base.py
+@@ -2925,6 +2925,16 @@ class Krea2(BaseModel):
+         cross_attn = kwargs.get("cross_attn", None)
+         if cross_attn is not None:
+             out['c_crossattn'] = comfy.conds.CONDRegular(cross_attn)
++            # The sampler owns these condition objects for exactly one execution.
++            # Scheduled weights, control and custom conditioning functions keep the native path.
++            patcher = self.current_patcher
++            if (torch.is_inference_mode_enabled() and patcher is not None
++                    and kwargs.get("hooks") is None and kwargs.get("control") is None
++                    and not any(patcher.model_options.get(k) for k in
++                                ("model_function_wrapper", "sampler_calc_cond_batch_function",
++                                 "sampler_pre_cfg_function"))):
++                krea = comfy.ldm.krea2.model
++                out["krea_text_slots"] = krea.TextFusionCondition(krea.TextFusionSlot(patcher))
+         ref_latents = kwargs.get("reference_latents", None)
+         if ref_latents is not None:
+             latents = []
+diff --git a/comfy_extras/nodes_model_advanced.py b/comfy_extras/nodes_model_advanced.py
+index d6110199..7730649d 100644
+--- a/comfy_extras/nodes_model_advanced.py
++++ b/comfy_extras/nodes_model_advanced.py
+@@ -399,11 +399,17 @@ class VAEComputeDtype(io.ComfyNode):
+ 
+ 
+ class ModelAttentionBackend(io.ComfyNode):
++    backend_names = {
++        "pytorch attention": "pytorch",
++        "comfy kitchen attention": "comfy_kitchen_int8",
++        "sage attention": "sage",
++        "flash attention": "flash",
++    }
++
+     @classmethod
+     def define_schema(cls):
+-        backends = ["pytorch attention"]
+-        if comfy.ldm.modules.attention.COMFY_KITCHEN_INT8_ATTENTION_IS_AVAILABLE:
+-            backends.append("comfy kitchen attention")
++        backends = [label for label, name in cls.backend_names.items()
++                    if comfy.ldm.modules.attention.get_attention_function(name, None) is not None]
+         return io.Schema(
+             node_id="ModelAttentionBackend",
+             display_name="Model Attention Backend",
+@@ -427,16 +433,17 @@ class ModelAttentionBackend(io.ComfyNode):
+ 
+     @classmethod
+     def execute(cls, model, attention):
+-        attention_name = {
+-            "comfy kitchen attention": "comfy_kitchen_int8",
+-            "pytorch attention": "pytorch",
+-        }.get(attention)
++        attention_name = cls.backend_names.get(attention)
+         attention_function = comfy.ldm.modules.attention.get_attention_function(attention_name, None)
+         if attention_function is None:
+             logging.warning("Attention backend '%s' is unavailable; using PyTorch attention.", attention)
+             attention_function = comfy.ldm.modules.attention.get_attention_function("pytorch")
+         m = model.clone()
+         m.set_model_optimized_attention(attention_function)
++        dense = comfy.ldm.modules.attention
++        if attention_function in (dense.attention_pytorch, dense.attention_comfy_kitchen_int8,
++                                  dense.attention_sage, dense.attention_flash):
++            m.model_options["transformer_options"]["optimized_attention_override"].static_dense_backend = True
+         return io.NodeOutput(m)
+ 
+ 
