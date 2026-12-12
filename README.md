@@ -12,7 +12,7 @@ git clone https://github.com/BlipOnNobodysRadar/ComfyUI-BlipNodes.git
 Update anytime with `git pull` inside `ComfyUI/custom_nodes/ComfyUI-BlipNodes`.
 > **Note:** If you previously installed any of the individual folders (`ComfyUI-Krea2-FastPath`, `ComfyUI-Spectrum-MOSS-Krea`, `ComfyUI-H3-FastPath`, `ComfyUI-MOSS-AdvancedPrompt`, or `ComfyUI-H3-FFN-Chunk`), move or remove those old separate folders so ComfyUI doesn't register duplicate node IDs.
 
-## Included Modules & Nodes (`9` Nodes + Automatic H3 FFN Chunking)
+## Included Modules & Nodes (`11` Nodes + Automatic H3 FFN Chunking)
 
 | Subpackage | Nodes / Hooks | What It Does |
 |---|---|---|
@@ -20,7 +20,7 @@ Update anytime with `git pull` inside `ComfyUI/custom_nodes/ComfyUI-BlipNodes`.
 | `spectrum_moss_krea` (v2.1) | `SpectrumApplyMOSSImage`, `SpectrumApplyKrea2` | Adaptive Chebyshev/horizon step forecasting for MOSS T2I (`7.07 s`), MOSS Image Edit `armV3` (`12.5–15.5 s`, `2.20 GB` K/V clone eliminated), and Krea 2 Raw (`17.2 s` with FastPath). |
 | `h3_fastpath` (v2.0) | `H3FastDiTApply`, `H3FastVAEDecode`, `H3FastSaveVideoNVENC` | In-place `addmm_` Turbo LoRA bypass, segmented Triton RMS/AdaLN, Sol sigma hoist (`-7% to -10%` DiT), `-770 MB` DiT eviction before VAE decode, and `6×` faster hardware NVENC MP4/MKV encoding. |
 | `h3_ffn_chunk` | Automatic import hook (`H3_FFN_CHUNK_TOKENS=32768`) | Math-identical MiniMax-H3 FFN token chunking capping peak FFN activation buffer at `1.75 GiB` (`-73%` FFN VRAM on long clips). Set `H3_FFN_CHUNK_TOKENS=0` to disable. |
-| `moss_advanced_prompt` (v0.1.0) | `MOSSAdvancedPromptEncode`, `MOSSAdvancedPromptPreview` | Standalone Forge-style prompt scheduling + per-phrase native MOSS `context_attention_bias` weighting with schedule preview (zero extra pip packages). |
+| `moss_advanced_prompt` (v0.2.0) | `MOSSAdvancedPromptEncode`, `MOSSAdvancedPromptPreview`, `MOSSAdvancedEditPromptEncode`, `MOSSRegionalPromptEncode` | Standalone Forge-style scheduling, native per-phrase attention weighting, image edit references, masked regional prompting, and schedule preview (zero extra pip packages). |
 
 ## Workflows (`workflows/`)
 Copy `workflows/` into `ComfyUI/user/default/workflows/00_Hillclimb_TryMe/` (or drag any `.json` directly onto the ComfyUI canvas):
@@ -31,6 +31,69 @@ Copy `workflows/` into `ComfyUI/user/default/workflows/00_Hillclimb_TryMe/` (or 
 - `05_H3_TimeReverse_I2V_TurboV4.json`
 - `06_Krea2_Raw_1024_LoRA_FastPathV21_SpectrumV2.json`
 - `07_MOSS_T2I_AdvancedPrompt.json`
+- `08_MOSS_ImageEdit_AdvancedPrompt.json`
+- `09_MOSS_Regional_AdvancedPrompt.json`
+
+
+## MOSS Advanced Prompt modes
+
+All three modes use the same standalone parser, so integer and fractional
+schedules can be mixed: `[style::5]`, `[style::0.5]`, `[a|b]`, `(word:1.3)`, `BREAK`, `CAT`, `AND` and backslash escapes.
+The existing T2I node and workflow are unchanged. Set steps, sampler, scheduler
+and denoise identically on the encoder and sampler; the bundled subgraphs
+share these settings. Weighting uses native MOSS diffusion attention bias, not
+Qwen encoder weighting. ComfyUI must have native MOSS attention-bias and edit support.
+
+### Image edit
+
+Load workflow 08, select a source image, and choose the edit LoRA. The primary
+source is scaled to 1 MP, preserving the aspect ratio and output size. For
+lower VRAM, decrease the megapixel setting. The workflow uses the upstream
+Moss-Image-Edit defaults (30 steps, Euler/normal, CFG 4, SLG layer 22 through
+the run). The default edit LoRA is
+[`moss_image_edit_lora_rank_64_bf16.safetensors`](https://huggingface.co/Comfy-Org/MOSS-Image/tree/main/loras).
+
+- Moss-Image-Edit: latent-reference format for that LoRA.
+- ai-toolkit: isolated reference K/V layout. For armV3 latent-only usage, select
+  your armV3 LoRA, ai-toolkit format, and image_strength = 0.
+- ai-toolkit (kv_cache off): use only for LoRAs trained with this layout.
+
+Up to four single-image references; resize extra refs before connecting them.
+References are VAE-encoded once per node execution and shared by positive and
+negative schedules. image_strength applies only to Qwen vision tokens when
+the selected format uses them (zero disables Qwen vision, not the latent refs).
+BREAK/CAT attaches Qwen vision to the first chunk per branch only. No
+inline LoRA loading, negative phrase weights, or scheduled CLIP hooks.
+
+### Regional prompting
+
+Load workflow 09. Positive is the shared global prompt. Negative applies to
+the entire canvas. Enter one rectangle per line as
+`x,y,width,height | prompt` (normalized coordinates, top-left origin).
+For example:
+
+```text
+0,0,0.5,1 | (red hair:1.3), green eyes
+0.5,0,0.5,1 | [black:blonde:0.5] hair, blue eyes
+```
+
+All local prompts use the same scheduling and weighting syntax. Global and
+regional schedules are merged; the global text is included in each regional
+AND branch. Regions can overlap; feather is the fractional soft-edge width.
+Overlap is normalized, and uncovered areas receive the global prompt. An
+empty region list falls back to ordinary T2I. Maximum 16 rectangles.
+
+This is masked full-canvas diffusion prediction blending, not hard
+segmentation or attention coupling. Each active region/AND branch costs
+additional model evaluation; start with two regions on a 3060. Do not enable
+Spectrum forecasting during initial tests of changing prompts/regions;
+compatibility with forecasting has not been tested. The two new workflows
+have validated graph connections and CPU regression tests but have not yet
+been run on a real MOSS checkpoint.
+
+Run the CPU tests in the ComfyUI Python environment:
+`python -m unittest discover -s tests -v`.
+
 
 ## Optional ComfyUI v0.45.0 Core Patch (`patches/`)
 If your ComfyUI v0.45.0 install does not yet expose `"sage attention"` / `"flash attention"` in `ModelAttentionBackend` or Krea 2 `TextFusionCondition`, apply cleanly from inside your `ComfyUI/` root:
