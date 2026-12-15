@@ -2,6 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
+import json
 import math
 import re
 import unicodedata
@@ -211,6 +212,9 @@ def schedule(text, steps):
     if not 1 <= steps <= 10000: raise ValueError('steps must be in 1..10000')
     if len(text)>100000: raise ValueError('Prompt too long (100,000 characters max)')
     try:
+        layout = _layout(text)
+        if layout is not None:
+            return _layout_schedule(layout, steps)
         tree=compile_prompt(normalize_prompt(text),steps)
         out=[]
         for i in range(steps):
@@ -229,7 +233,7 @@ class WeightedText:
     weights: tuple
 
 
-def weighted(s):
+def weighted(s, *, trim=True):
     out=[]; ws=[]
     def emit(t,w):
         out.extend(t); ws.extend([w]*len(t))
@@ -262,7 +266,10 @@ def weighted(s):
                     parse(inside,w*mult); i=j+1; continue
             emit(c,w); i+=1
     parse(s,1.0)
-    t=''.join(out); left=len(t)-len(t.lstrip()); right=len(t.rstrip())
+    t=''.join(out)
+    if not trim:
+        return WeightedText(t, tuple(ws))
+    left=len(t)-len(t.lstrip()); right=len(t.rstrip())
     return WeightedText(t[left:right],tuple(ws[left:right]))
 
 
@@ -272,10 +279,96 @@ class Branch:
     strength: float = 1.0
 
 
+def _layout(text):
+    if not text.lstrip().startswith('{'):
+        return None
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError as exc:
+        if re.search(r'"(?:summary|items|bbox_format|bbox_coord_space)"\s*:', text):
+            raise ValueError(f"Invalid MOSS layout JSON: {exc}") from exc
+        return None
+    if 'items' not in obj and 'summary' not in obj:
+        return None
+    if not isinstance(obj.get('summary'), dict) or not isinstance(obj.get('items'), list):
+        raise ValueError("MOSS layout requires a summary object and an items array")
+    for entry in [obj['summary'], *obj['items']]:
+        if not isinstance(entry, dict) or not isinstance(entry.get('caption'), str):
+            raise ValueError("MOSS summary and each item require a string caption")
+    return obj
+
+
+def _dump(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+
+
+def _layout_schedule(obj, steps):
+    # Only compile decoded captions. Combine their change points before serializing
+    # so a large static layout costs one serialization, even for long runs.
+    changes = {}
+    for entry in [obj['summary'], *obj['items']]:
+        tree = compile_prompt(normalize_prompt(entry['caption']), steps)
+        previous = None
+        for i in range(steps):
+            value = tree.at(i)
+            if value != previous:
+                changes.setdefault(i, []).append((entry, value))
+                previous = value
+    boundaries = sorted(changes) + [steps]
+    result = []
+    for start, end in zip(boundaries, boundaries[1:]):
+        for entry, value in changes[start]:
+            entry['caption'] = value
+        result.append((start, end, _dump(obj)))
+    return result
+
+
+def _weighted_layout(obj):
+    # Keep JSON punctuation and non-caption fields neutral. Escaping a quote,
+    # newline or backslash expands one caption character into several characters.
+    parts, weights = [], []
+
+    def emit(text, weight=1.0):
+        parts.append(text)
+        weights.extend([weight] * len(text))
+
+    def render(value):
+        if isinstance(value, WeightedText):
+            emit('"')
+            for char, weight in zip(value.text, value.weights):
+                emit(_dump(char)[1:-1] if char in '"\\' or ord(char) < 32 else char, weight)
+            emit('"')
+        elif isinstance(value, dict):
+            emit('{')
+            for i, (key, child) in enumerate(value.items()):
+                if i:
+                    emit(',')
+                emit(_dump(key) + ':')
+                render(child)
+            emit('}')
+        elif isinstance(value, list):
+            emit('[')
+            for i, child in enumerate(value):
+                if i:
+                    emit(',')
+                render(child)
+            emit(']')
+        else:
+            emit(_dump(value))
+
+    for entry in [obj['summary'], *obj['items']]:
+        entry['caption'] = weighted(entry['caption'], trim=False)
+    render(obj)
+    return WeightedText(''.join(parts), tuple(weights))
+
+
 def branches(s):
     # Inline LoRAs are not silently treated as text.
     if re.search(r'<lora(?:ctl)?:',s,re.I):
         raise ValueError('Inline LoRA tags are not supported; use a normal ComfyUI LoRA loader')
+    layout = _layout(s)
+    if layout is not None:
+        return (Branch((_weighted_layout(layout),)),)
     raw=split_ops(s); groups=[]; chunk=[]
     has_and=any(op=='AND' for _,op in raw)
     for text,op in raw:

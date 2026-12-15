@@ -887,7 +887,7 @@ class Apply:
 
     def apply(self, model, enabled, degree, warmup_steps, tail_actual_steps, window, max_history,
               history_storage, debug_stats, adaptive_error_tol=0.0, max_consecutive_forecasts=2,
-              asymmetric_cfg=False, uncond_extra_skip=1, uncond_error_tol=0.0, history_device="default"):
+              asymmetric_cfg=False, uncond_extra_skip=1, uncond_error_tol=0.0, history_device="default", prefer_sage=False):
         if not enabled:
             return (model,)
         adapter = self.adapter
@@ -948,6 +948,14 @@ class Apply:
                                 dict(extra, attention_mask=attention_mask, ref_latents=ref_latents))
 
         clone = model.clone()
+        if adapter is Moss and prefer_sage:
+            # Use the registry directly so machines without Sage can still load
+            # the workflow and pass ComfyUI's widget validation.
+            from comfy.ldm.modules import attention
+            lookup = getattr(attention, "get_attention_function", None)
+            sage = lookup("sage", None) if lookup else None
+            if sage is not None and hasattr(clone, "set_model_optimized_attention"):
+                clone.set_model_optimized_attention(sage)
         wrappers = [(WrappersMP.SAMPLER_SAMPLE, sample), (WrappersMP.DIFFUSION_MODEL, diffusion)]
         if adapter is Moss:
             wrappers.append((WrappersMP.CALC_COND_BATCH, _moss_cfg))
@@ -960,6 +968,15 @@ class Apply:
 
 class ApplyMoss(Apply):
     adapter = Moss
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        inputs = super().INPUT_TYPES()
+        inputs["optional"]["prefer_sage"] = ("BOOLEAN", {
+            "default": False,
+            "tooltip": "When Spectrum is enabled, prefer registered SageAttention. Otherwise keep the current backend."
+        })
+        return inputs
 
 
 class ApplyKrea(Apply):
