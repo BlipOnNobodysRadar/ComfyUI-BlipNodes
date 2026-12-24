@@ -59,7 +59,7 @@
       ],
       "size": [
         500,
-        820
+        960
       ],
       "flags": {},
       "order": 2,
@@ -198,6 +198,15 @@
           "widget": {
             "name": "weight_mapping"
           }
+        },
+        {
+          "name": "speedups",
+          "type": "BOOLEAN",
+          "link": null,
+          "widget": {
+            "name": "speedups"
+          },
+          "label": "Spectrum + Sage"
         }
       ],
       "outputs": [
@@ -220,7 +229,7 @@
         "previewExposures": []
       },
       "widgets_values": [
-        "Editorial studio photograph of a [red:blue:0.5] ceramic vase on a wooden table, [(warm sunlight:1.3)::5] (fine surface texture:1.3), [subtle film grain:0.5], neutral grey background.",
+        "{\n  \"summary\": {\"canvas\":\"single\",\"caption\":\"Studio photograph of two ceramic vases on an oak table, (soft side lighting:1.15).\"},\n  \"items\": [\n    {\"label\":\"object\",\"caption\":\"Tall (red glaze:1.3) vase\",\"bbox\":[-340,-430,300,-70]},\n    {\"label\":\"object\",\"caption\":\"Round [green:blue:0.5] vase\",\"bbox\":[-170,50,300,450]}\n  ],\n  \"bbox_coord_space\":\"abs_centralized\",\n  \"bbox_format\":\"yxyx\"\n}",
         "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
         1024,
         1024,
@@ -235,10 +244,11 @@
         "flux2-vae_small.safetensors",
         1.0,
         1.0,
-        "log"
+        "log",
+        true
       ],
       "widgets_values_named": {
-        "positive": "Editorial studio photograph of a [red:blue:0.5] ceramic vase on a wooden table, [(warm sunlight:1.3)::5] (fine surface texture:1.3), [subtle film grain:0.5], neutral grey background.",
+        "positive": "{\n  \"summary\": {\"canvas\":\"single\",\"caption\":\"Studio photograph of two ceramic vases on an oak table, (soft side lighting:1.15).\"},\n  \"items\": [\n    {\"label\":\"object\",\"caption\":\"Tall (red glaze:1.3) vase\",\"bbox\":[-340,-430,300,-70]},\n    {\"label\":\"object\",\"caption\":\"Round [green:blue:0.5] vase\",\"bbox\":[-170,50,300,450]}\n  ],\n  \"bbox_coord_space\":\"abs_centralized\",\n  \"bbox_format\":\"yxyx\"\n}",
         "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
         "width": 1024,
         "height": 1024,
@@ -253,7 +263,8 @@
         "vae_name": "flux2-vae_small.safetensors",
         "denoise": 1.0,
         "weight_strength": 1.0,
-        "weight_mapping": "log"
+        "weight_mapping": "log",
+        "speedups": true
       },
       "title": "MOSS-Image T2I · Advanced Prompt"
     },
@@ -313,12 +324,12 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "## MOSS Advanced Prompt — standalone\n\nInstall only `ComfyUI-MOSS-AdvancedPrompt` into `custom_nodes`. Uses **native MOSS attention-bias conditioning** (ComfyUI update containing Oct 23, 2026 MOSS bias support or later). No Prompt Control or MOSS PromptWeight dependency.\n\n### Scheduling\n- `[style::5]` keeps style for the first 5 sampling steps.\n- `[style::0.5]` keeps style for half the run (floor of steps × fraction).\n- `[detail:0.5]` adds detail halfway through.\n- `[red:blue:0.5]` switches halfway through.\n- `[a|b|c]` cycles every step; `[a|b|c:2]` cycles every 2 steps; `[a|b:0.1]` uses a 10% interval.\n- `[a:0.2,0.7]` enables during a range; `[SEQ:a:5:b:10]` is a sequence.\n- `1` and `1.0` mean step 1; `100%` means the whole run.\n\n### Weights and composition\n- `(word:1.3)` boosts; `(word:0.5)` suppresses; `(word:0)` strongly suppresses.\n- `(word)` = 1.1; `[word]` = 1/1.1. Nested weights multiply.\n- `[(style:1.3)::5]` combines weighting and scheduling.\n- `BREAK` and `CAT` independently encode then concatenate (not SD's 75-token padding).\n- `AND` combines separate conditionings. `cat :2 AND dog :1` weights the branches.\n- Default log mapping is gentler; linear is stronger. Global weight strength 0 disables weighting.\n- Escape syntax with a backslash; double-quoted text is literal.\n\n**Notes:** Weights act on MOSS diffusion attention, not the Qwen encoder. Negative numeric phrase weights (subtraction), macros and inline LoRA tags are not supported. Use a normal LoRA loader inside the subgraph before the model switch; keep the same model feeding encoder and sampler. Preview reports intended outer steps; multistage samplers can evaluate intermediate sigmas. Native model/sampler defaults from the template are retained.\n\n[Original MOSS template](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_moss_image_t2i.json) · [Model files](https://huggingface.co/Comfy-Org/MOSS-Image)\n"
+        "## MOSS Advanced Prompt · BlipNodes\nPaste a native JSON layout or replace it with plain text. Use 1024 × 1024 for this example.\n\n### Two vases\n- The left vase gets extra emphasis on red glaze. The right vase switches from green to blue after step 12 of 25.\n- Edit summary.caption for the scene and each item caption for its subject. Leave JSON arrays intact. The text field for lettering stays literal.\n- Boxes use [top, left, bottom, right] in pixels from the center. Resize the boxes if you change resolution.\n- Preview shows the scheduled captions with weights. The encoder removes weight syntax before tokenization.\n\n### Speed\n**Spectrum + Sage** starts on. It uses workflow 02's forecasting settings and prefers SageAttention if available. Turn it off to keep the original backend and run every step. SLG is independent. Compare with a fixed seed.\n\n### Caption and plain text syntax\n- `(word:1.3)` boosts and `(word:0.5)` suppresses. Start with log mapping and strength 1.\n- `[style::5]` keeps style for five steps. `[detail:0.5]` adds detail halfway through.\n- `[a|b]` alternates every step. Frequent changes can reduce forecasting gains.\n- Plain text also supports BREAK, CAT and AND. Inside JSON captions those words stay literal.\n\nUse a ComfyUI build with native MOSS attention bias and select your local model files."
       ],
       "widgets_values_named": {
-        "text": "## MOSS Advanced Prompt — standalone\n\nInstall only `ComfyUI-MOSS-AdvancedPrompt` into `custom_nodes`. Uses **native MOSS attention-bias conditioning** (ComfyUI update containing Oct 23, 2026 MOSS bias support or later). No Prompt Control or MOSS PromptWeight dependency.\n\n### Scheduling\n- `[style::5]` keeps style for the first 5 sampling steps.\n- `[style::0.5]` keeps style for half the run (floor of steps × fraction).\n- `[detail:0.5]` adds detail halfway through.\n- `[red:blue:0.5]` switches halfway through.\n- `[a|b|c]` cycles every step; `[a|b|c:2]` cycles every 2 steps; `[a|b:0.1]` uses a 10% interval.\n- `[a:0.2,0.7]` enables during a range; `[SEQ:a:5:b:10]` is a sequence.\n- `1` and `1.0` mean step 1; `100%` means the whole run.\n\n### Weights and composition\n- `(word:1.3)` boosts; `(word:0.5)` suppresses; `(word:0)` strongly suppresses.\n- `(word)` = 1.1; `[word]` = 1/1.1. Nested weights multiply.\n- `[(style:1.3)::5]` combines weighting and scheduling.\n- `BREAK` and `CAT` independently encode then concatenate (not SD's 75-token padding).\n- `AND` combines separate conditionings. `cat :2 AND dog :1` weights the branches.\n- Default log mapping is gentler; linear is stronger. Global weight strength 0 disables weighting.\n- Escape syntax with a backslash; double-quoted text is literal.\n\n**Notes:** Weights act on MOSS diffusion attention, not the Qwen encoder. Negative numeric phrase weights (subtraction), macros and inline LoRA tags are not supported. Use a normal LoRA loader inside the subgraph before the model switch; keep the same model feeding encoder and sampler. Preview reports intended outer steps; multistage samplers can evaluate intermediate sigmas. Native model/sampler defaults from the template are retained.\n\n[Original MOSS template](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_moss_image_t2i.json) · [Model files](https://huggingface.co/Comfy-Org/MOSS-Image)\n"
+        "text": "## MOSS Advanced Prompt · BlipNodes\nPaste a native JSON layout or replace it with plain text. Use 1024 × 1024 for this example.\n\n### Two vases\n- The left vase gets extra emphasis on red glaze. The right vase switches from green to blue after step 12 of 25.\n- Edit summary.caption for the scene and each item caption for its subject. Leave JSON arrays intact. The text field for lettering stays literal.\n- Boxes use [top, left, bottom, right] in pixels from the center. Resize the boxes if you change resolution.\n- Preview shows the scheduled captions with weights. The encoder removes weight syntax before tokenization.\n\n### Speed\n**Spectrum + Sage** starts on. It uses workflow 02's forecasting settings and prefers SageAttention if available. Turn it off to keep the original backend and run every step. SLG is independent. Compare with a fixed seed.\n\n### Caption and plain text syntax\n- `(word:1.3)` boosts and `(word:0.5)` suppresses. Start with log mapping and strength 1.\n- `[style::5]` keeps style for five steps. `[detail:0.5]` adds detail halfway through.\n- `[a|b]` alternates every step. Frequent changes can reduce forecasting gains.\n- Plain text also supports BREAK, CAT and AND. Inside JSON captions those words stay literal.\n\nUse a ComfyUI build with native MOSS attention bias and select your local model files."
       },
-      "title": "Prompt Control — usage & limitations"
+      "title": "Native MOSS layout and prompt controls"
     },
     {
       "id": 22,
@@ -326,7 +337,7 @@
       "title": "Resolved positive and negative schedule",
       "pos": [
         360,
-        885
+        1040
       ],
       "size": [
         500,
@@ -409,8 +420,8 @@
         "version": 1,
         "state": {
           "lastGroupId": 4,
-          "lastNodeId": 32,
-          "lastLinkId": 79,
+          "lastNodeId": 33,
+          "lastLinkId": 81,
           "lastRerouteId": 0
         },
         "revision": 0,
@@ -422,7 +433,7 @@
             -1020,
             76,
             191.44921875,
-            368
+            388
           ]
         },
         "outputNode": {
@@ -636,6 +647,19 @@
               -852.55,
               400
             ]
+          },
+          {
+            "id": "65970245-fbfb-47df-8593-6222f4b4f64e",
+            "name": "speedups",
+            "type": "BOOLEAN",
+            "linkIds": [
+              81
+            ],
+            "pos": [
+              -852.55,
+              420
+            ],
+            "label": "Spectrum + Sage"
           }
         ],
         "outputs": [
@@ -966,8 +990,7 @@
                 "name": "output",
                 "type": "MODEL",
                 "links": [
-                  61,
-                  72
+                  80
                 ]
               }
             ],
@@ -994,7 +1017,7 @@
               310
             ],
             "flags": {},
-            "order": 7,
+            "order": 8,
             "mode": 0,
             "inputs": [
               {
@@ -1109,7 +1132,7 @@
               70
             ],
             "flags": {},
-            "order": 8,
+            "order": 9,
             "mode": 0,
             "inputs": [
               {
@@ -1150,7 +1173,7 @@
             ],
             "flags": {},
             "mode": 0,
-            "order": 6,
+            "order": 7,
             "inputs": [
               {
                 "name": "model",
@@ -1254,7 +1277,7 @@
               "Node name for S&R": "MOSSAdvancedPromptEncode"
             },
             "widgets_values": [
-              "Editorial studio photograph of a [red:blue:0.5] ceramic vase on a wooden table, [(warm sunlight:1.3)::5] (fine surface texture:1.3), [subtle film grain:0.5], neutral grey background.",
+              "{\n  \"summary\": {\"canvas\":\"single\",\"caption\":\"Studio photograph of two ceramic vases on an oak table, (soft side lighting:1.15).\"},\n  \"items\": [\n    {\"label\":\"object\",\"caption\":\"Tall (red glaze:1.3) vase\",\"bbox\":[-340,-430,300,-70]},\n    {\"label\":\"object\",\"caption\":\"Round [green:blue:0.5] vase\",\"bbox\":[-170,50,300,450]}\n  ],\n  \"bbox_coord_space\":\"abs_centralized\",\n  \"bbox_format\":\"yxyx\"\n}",
               "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
               25,
               "er_sde",
@@ -1264,7 +1287,7 @@
               "log"
             ],
             "widgets_values_named": {
-              "positive": "Editorial studio photograph of a [red:blue:0.5] ceramic vase on a wooden table, [(warm sunlight:1.3)::5] (fine surface texture:1.3), [subtle film grain:0.5], neutral grey background.",
+              "positive": "{\n  \"summary\": {\"canvas\":\"single\",\"caption\":\"Studio photograph of two ceramic vases on an oak table, (soft side lighting:1.15).\"},\n  \"items\": [\n    {\"label\":\"object\",\"caption\":\"Tall (red glaze:1.3) vase\",\"bbox\":[-340,-430,300,-70]},\n    {\"label\":\"object\",\"caption\":\"Round [green:blue:0.5] vase\",\"bbox\":[-170,50,300,450]}\n  ],\n  \"bbox_coord_space\":\"abs_centralized\",\n  \"bbox_format\":\"yxyx\"\n}",
               "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
               "steps": 25,
               "sampler_name": "er_sde",
@@ -1273,6 +1296,70 @@
               "weight_strength": 1.0,
               "weight_mapping": "log"
             }
+          },
+          {
+            "id": 33,
+            "type": "SpectrumApplyMOSSImage",
+            "pos": [
+              330,
+              690
+            ],
+            "size": [
+              390,
+              490
+            ],
+            "flags": {},
+            "order": 6,
+            "mode": 0,
+            "inputs": [
+              {
+                "name": "model",
+                "type": "MODEL",
+                "link": 80
+              },
+              {
+                "name": "enabled",
+                "type": "BOOLEAN",
+                "link": 81,
+                "widget": {
+                  "name": "enabled"
+                }
+              }
+            ],
+            "outputs": [
+              {
+                "name": "MODEL",
+                "type": "MODEL",
+                "links": [
+                  61,
+                  72
+                ],
+                "slot_index": 0
+              }
+            ],
+            "properties": {
+              "Node name for S&R": "SpectrumApplyMOSSImage"
+            },
+            "widgets_values": [
+              true,
+              1,
+              4,
+              2,
+              2,
+              3,
+              "system_ram",
+              false,
+              0.085,
+              3,
+              true,
+              3,
+              0.15,
+              "auto",
+              true
+            ],
+            "color": "#1b4332",
+            "bgcolor": "#0f2a22",
+            "title": "MOSS speedups · prefer Sage when available"
           }
         ],
         "links": [
@@ -1318,7 +1405,7 @@
           },
           {
             "id": 61,
-            "origin_id": 32,
+            "origin_id": 33,
             "origin_slot": 0,
             "target_id": 7,
             "target_slot": 0,
@@ -1430,7 +1517,7 @@
           },
           {
             "id": 72,
-            "origin_id": 32,
+            "origin_id": 33,
             "origin_slot": 0,
             "target_id": 4,
             "target_slot": 0,
@@ -1539,6 +1626,22 @@
             "target_id": 7,
             "target_slot": 9,
             "type": "FLOAT"
+          },
+          {
+            "id": 80,
+            "origin_id": 32,
+            "origin_slot": 0,
+            "target_id": 33,
+            "target_slot": 0,
+            "type": "MODEL"
+          },
+          {
+            "id": 81,
+            "origin_id": -10,
+            "origin_slot": 16,
+            "target_id": 33,
+            "target_slot": 1,
+            "type": "BOOLEAN"
           }
         ],
         "groups": [

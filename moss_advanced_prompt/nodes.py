@@ -21,7 +21,7 @@ class MOSSAdvancedPromptEncode:
     RETURN_NAMES=('positive','negative','schedule_preview')
     FUNCTION='encode'
     CATEGORY='conditioning/moss_image'
-    DESCRIPTION='Standalone MOSS Forge-style scheduling and per-phrase native attention weighting. Match model, steps, sampler, scheduler and denoise to the KSampler.'
+    DESCRIPTION='Use plain text or native MOSS layout JSON. Schedule and weight phrases in summary.caption and items[].caption. Match model, steps, sampler, scheduler and denoise to the KSampler.'
 
     def encode(self,model,clip,positive,negative,steps,sampler_name,scheduler,denoise,weight_strength,weight_mapping):
         pos=[(a,b,branches(p)) for a,b,p in schedule(positive,steps)]
